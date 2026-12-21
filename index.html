@@ -16,7 +16,7 @@
 <script>
 const SUPABASE_URL='https://yuuxkvgonuvfhvxohfil.supabase.co';
 const SUPABASE_KEY='sb_publishable_zrX7EIU6lWlq52RpuWVIHw_fW-rodlt';
-const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storage:window.localStorage}});
 let user=null,profile=null,category='All',cart=[],products=[];
 const $=id=>document.getElementById(id);
 const money=n=>'Rs. '+Number(n||0).toLocaleString('en-PK');
@@ -24,7 +24,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function modal(html){$('modalContent').innerHTML=html;$('modal').classList.add('show')}
 function closeModal(){$('modal').classList.remove('show')}
 function notify(s){alert(s)}
-async function init(){ $('year').textContent=new Date().getFullYear();const {data:{session}}=await db.auth.getSession();user=session?.user||null;await refreshProfile();db.auth.onAuthStateChange(async(_e,s)=>{user=s?.user||null;await refreshProfile();});await loadProducts()}
+async function init(){ $('year').textContent=new Date().getFullYear();const {data:{session},error}=await db.auth.getSession();if(error)console.error('Shopzone session restore failed:',error);user=session?.user||null;await refreshProfile();db.auth.onAuthStateChange((_event,session)=>{user=session?.user||null;Promise.resolve().then(refreshProfile).catch(e=>console.error('Shopzone profile refresh failed:',e));});await loadProducts()}
 async function refreshProfile(){profile=null;if(user){const {data}=await db.from('profiles').select('*').eq('id',user.id).maybeSingle();profile=data} $('accountBtn').textContent=user?(profile?.full_name||user.email.split('@')[0]):'Sign in';if($('dashboard')&&!$('dashboard').classList.contains('hidden'))renderDashboard()}
 async function loadProducts(){let q=db.from('products').select('id,name,description,price,stock,status,category_id,stores(name),product_images(image_url)').eq('status','active').gt('stock',0).order('created_at',{ascending:false});if(category!=='All'){const {data:cats}=await db.from('categories').select('id').ilike('name',category);if(cats?.length)q=q.eq('category_id',cats[0].id)}const term=$('search').value.trim();if(term)q=q.ilike('name','%'+term+'%');const {data,error}=await q.limit(40);products=data||[];$('count').textContent=products.length+' items';$('products').innerHTML=error?'<div class="empty">Products are temporarily unavailable. Please try again.</div>':products.length?products.map(p=>{const img=p.product_images?.[0]?.image_url;return '<article class="product"><div class="photo">'+(img?'<img src="'+esc(img)+'" style="width:100%;height:100%;object-fit:cover">': '✦')+'</div><div class="pbody"><div class="tag">'+esc(p.stores?.name||'Shopzone seller')+'</div><h3>'+esc(p.name)+'</h3><div class="price">'+money(p.price)+'</div><small>'+Number(p.stock)+' available</small><button class="add" onclick="addCart(\''+p.id+'\')">Add to bag</button></div></article>'}).join(''):'<div class="empty">No products yet — our sellers are getting ready. Check back soon.</div>'}
 function setCategory(c,b){category=c;document.querySelectorAll('.cat').forEach(x=>x.classList.remove('active'));b.classList.add('active');loadProducts()}
@@ -33,7 +33,7 @@ function addCart(id){const p=products.find(x=>x.id===id);if(!p)return;const x=ca
 function showCart(){const total=cart.reduce((n,x)=>n+x.price*x.qty,0);modal('<h2>Your bag</h2>'+(cart.length?cart.map(x=>'<p>'+esc(x.name)+' × '+x.qty+' <b style="float:right">'+money(x.price*x.qty)+'</b></p>').join(''):'<p class="muted">Your bag is waiting for something good.</p>')+(cart.length?'<hr><b>Total '+money(total)+'</b><div class="field"><label>Full name</label><input id="shipName" autocomplete="name"></div><div class="field"><label>Phone number</label><input id="shipPhone" autocomplete="tel" placeholder="+92 3xx xxxxxxx"></div><div class="field"><label>Delivery address</label><textarea id="shipAddress" rows="3" placeholder="House, street, area, city"></textarea></div><div class="notice">Payment: Cash on Delivery. Pay the courier when your order arrives. Online payments are not enabled.</div><button class="primary orange" onclick="placeOrder()">Place COD order</button><p id="orderMsg" class="muted"></p>':'')+'<div class="actions"><button class="secondary" onclick="closeModal()">Keep browsing</button></div>')}
 async function placeOrder(){if(!user){closeModal();openAccount();return}const name=$('shipName').value.trim(),phone=$('shipPhone').value.trim(),address=$('shipAddress').value.trim();if(!name||!phone||!address){$('orderMsg').textContent='Please complete your name, phone and delivery address.';return}const items=cart.map(x=>({product_id:x.id,quantity:x.qty}));$('orderMsg').textContent='Placing your order…';const {data,error}=await db.rpc('shopzone_place_cod_order',{p_items:items,p_shipping_name:name,p_shipping_phone:phone,p_shipping_address:address});if(error){$('orderMsg').textContent=error.message;return}cart=[];$('cartCount').textContent='0';$('orderMsg').textContent='Order placed successfully! Reference: '+data;setTimeout(()=>{closeModal();showDashboard()},1400)}
 function openAccount(){if(user){showAccountMenu();return}modal('<h2>Welcome to Shopzone</h2><p class="muted">Sign in or create your free customer account.</p><div class="field"><label>Email</label><input id="email" type="email" autocomplete="email" placeholder="you@example.com"></div><div class="field"><label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="At least 6 characters"></div><div class="field"><label>Your name (for new accounts)</label><input id="fullname" placeholder="Full name"></div><div class="actions"><button class="primary" onclick="auth('in')">Sign in</button><button class="secondary" onclick="auth('up')">Create account</button></div><p id="authMsg" class="muted"></p>')}
-async function auth(mode){const email=$('email').value.trim(),password=$('password').value,full_name=$('fullname').value.trim();if(!email||password.length<6){$('authMsg').textContent='Enter a valid email and a password of at least 6 characters.';return}const r=mode==='up'?await db.auth.signUp({email,password,options:{data:{full_name}}}):await db.auth.signInWithPassword({email,password});$('authMsg').textContent=r.error?r.error.message:(mode==='up'?'Check your email to confirm your account, then sign in.':'Signed in.');if(!r.error&&mode==='in'){user=r.data.user;await refreshProfile();setTimeout(closeModal,700)}}
+async function auth(mode){const email=$('email').value.trim(),password=$('password').value,full_name=$('fullname').value.trim();if(!email||password.length<6){$('authMsg').textContent='Enter a valid email and a password of at least 6 characters.';return}$('authMsg').textContent='Please wait…';const r=mode==='up'?await db.auth.signUp({email,password,options:{data:{full_name}}}):await db.auth.signInWithPassword({email,password});if(r.error){$('authMsg').textContent=r.error.message;return}if(mode==='up'){$('authMsg').textContent=r.data.session?'Account created and signed in.':'Check your email to confirm your account, then sign in.';return}if(!r.data.session||!r.data.user){$('authMsg').textContent='Sign-in did not return an active session. Please try again.';return}user=r.data.user;await refreshProfile();$('authMsg').textContent='Signed in successfully.';setTimeout(closeModal,500)}
 function showAccountMenu(){modal('<h2>Your account</h2><p>'+esc(user.email)+'</p><p class="muted">Account type: '+esc(profile?.role||'customer')+'</p><div class="actions"><button class="primary" onclick="closeModal();showDashboard()">Open dashboard</button><button class="secondary" onclick="db.auth.signOut().then(()=>{user=null;profile=null;closeModal();location.reload()})">Sign out</button></div>')}
 function openSeller(){if(!user){openAccount();return}modal('<h2>Become a Shopzone seller</h2><p class="muted">Tell us a little about your business. Applications are reviewed before a store can sell.</p><div class="field"><label>Shop name</label><input id="shopName" placeholder="Your store name"></div><div class="field"><label>What do you sell?</label><textarea id="shopDesc" rows="3" placeholder="Tell shoppers about your products"></textarea></div><div class="field"><label>Contact phone</label><input id="shopPhone" placeholder="+92 3xx xxxxxxx"></div><button class="primary" onclick="applySeller()">Submit seller application</button><p id="sellerMsg" class="muted"></p>')}
 async function applySeller(){const shop_name=$('shopName').value.trim();if(!shop_name){$('sellerMsg').textContent='Please enter your shop name.';return}const {error}=await db.from('seller_applications').insert({user_id:user.id,shop_name,description:$('shopDesc').value.trim(),contact_phone:$('shopPhone').value.trim()});$('sellerMsg').textContent=error?error.message:'Application received! We will review your store.';if(!error)setTimeout(closeModal,1400)}
@@ -43,51 +43,5 @@ async function moderateProduct(id,status){const {error}=await db.from('products'
 async function reviewApp(id,uid,name,status){if(!confirm(status==='approved'?'Approve this seller and create their store?':'Reject this seller application?'))return;const {error}=await db.from('seller_applications').update({status,reviewed_at:new Date().toISOString()}).eq('id',id);if(error){notify(error.message);return}if(status==='approved'){const {error:e}=await db.from('stores').upsert({owner_id:uid,name,description:'',status:'approved'},{onConflict:'owner_id'});if(e){notify('Application approved but store creation failed: '+e.message);return}await db.from('profiles').update({role:'seller'}).eq('id',uid)}await renderDashboard()}
 async function addProduct(storeId){const name=$('newProduct').value.trim(),price=Number($('newPrice').value),stock=Number($('newStock').value);if(!name||price<=0||stock<0){notify('Enter a product name, valid price and stock.');return}const {error}=await db.from('products').insert({store_id:storeId,name,description:$('newDesc').value.trim(),price,stock,status:'pending'});if(error)notify(error.message);else{notify('Product sent for admin review.');renderDashboard()}}
 init();
-</script>
-<script>
-(function(){
-  const modalEl=document.getElementById('modal');
-  const content=document.getElementById('modalContent');
-  let authClient=null;
-  try {
-    if(window.supabase && typeof window.supabase.createClient==='function') {
-      authClient=window.supabase.createClient(
-        'https://yuuxkvgonuvfhvxohfil.supabase.co',
-        'sb_publishable_zrX7EIU6lWlq52RpuWVIHw_fW-rodlt'
-      );
-    }
-  } catch(e) { console.error('Shopzone auth setup:',e); }
-  window.closeModal=function(){ if(modalEl) modalEl.classList.remove('show'); };
-  window.openAccount=function(){
-    if(!modalEl || !content){ alert('Sign-in window could not load. Please refresh the page.'); return; }
-    content.innerHTML =
-      '<h2>Welcome to Shopzone</h2>'+
-      '<p class="muted">Sign in or create your free customer account.</p>'+
-      '<div class="field"><label for="szEmail">Email address</label><input id="szEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>'+
-      '<div class="field"><label for="szPassword">Password</label><input id="szPassword" type="password" autocomplete="current-password" placeholder="At least 6 characters"></div>'+
-      '<div class="field" id="szNameWrap"><label for="szName">Your name (new accounts)</label><input id="szName" autocomplete="name" placeholder="Full name"></div>'+
-      '<div class="actions"><button type="button" class="primary" id="szSignIn">Sign in</button><button type="button" class="secondary" id="szSignUp">Create account</button></div>'+
-      '<p id="szAuthMsg" class="muted" role="status" aria-live="polite"></p>';
-    modalEl.classList.add('show');
-    document.getElementById('szSignIn').addEventListener('click',()=>window.shopzoneAuth('in'));
-    document.getElementById('szSignUp').addEventListener('click',()=>window.shopzoneAuth('up'));
-  };
-  window.shopzoneAuth=async function(mode){
-    const email=document.getElementById('szEmail').value.trim();
-    const password=document.getElementById('szPassword').value;
-    const fullName=(document.getElementById('szName')||{}).value||'';
-    const msg=document.getElementById('szAuthMsg');
-    if(!email || password.length<6){msg.textContent='Enter a valid email and a password of at least 6 characters.';return;}
-    if(!authClient){msg.textContent='Sign-in service is not available right now. Please refresh and try again.';return;}
-    msg.textContent='Please wait…';
-    const result=mode==='up'
-      ? await authClient.auth.signUp({email,password,options:{data:{full_name:fullName.trim()}}})
-      : await authClient.auth.signInWithPassword({email,password});
-    if(result.error){msg.textContent=result.error.message;return;}
-    msg.textContent=mode==='up'?'Account created. Check your email if confirmation is required, then sign in.':'Signed in successfully. Refreshing your account…';
-    if(mode==='in'){setTimeout(()=>location.reload(),800);}
-  };
-  if(modalEl) modalEl.addEventListener('click',e=>{if(e.target===modalEl)window.closeModal();});
-})();
 </script>
 </body></html>
