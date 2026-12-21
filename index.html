@@ -41,4 +41,51 @@ async function renderDashboard(){if(!user)return;const d=$('dashboard');if(!d||d
 async function reviewApp(id,uid,name,status){if(!confirm(status==='approved'?'Approve this seller and create their store?':'Reject this seller application?'))return;const {error}=await db.from('seller_applications').update({status,reviewed_at:new Date().toISOString()}).eq('id',id);if(error){notify(error.message);return}if(status==='approved'){const {error:e}=await db.from('stores').upsert({owner_id:uid,name,description:'',status:'approved'},{onConflict:'owner_id'});if(e){notify('Application approved but store creation failed: '+e.message);return}await db.from('profiles').update({role:'seller'}).eq('id',uid)}await renderDashboard()}
 async function addProduct(storeId){const name=$('newProduct').value.trim(),price=Number($('newPrice').value),stock=Number($('newStock').value);if(!name||price<=0||stock<0){notify('Enter a product name, valid price and stock.');return}const {error}=await db.from('products').insert({store_id:storeId,name,description:$('newDesc').value.trim(),price,stock,status:'pending'});if(error)notify(error.message);else{notify('Product sent for admin review.');renderDashboard()}}
 init();
-</script></body></html>
+</script>
+<script>
+(function(){
+  const modalEl=document.getElementById('modal');
+  const content=document.getElementById('modalContent');
+  let authClient=null;
+  try {
+    if(window.supabase && typeof window.supabase.createClient==='function') {
+      authClient=window.supabase.createClient(
+        'https://yuuxkvgonuvfhvxohfil.supabase.co',
+        'sb_publishable_zrX7EIU6lWlq52RpuWVIHw_fW-rodlt'
+      );
+    }
+  } catch(e) { console.error('Shopzone auth setup:',e); }
+  window.closeModal=function(){ if(modalEl) modalEl.classList.remove('show'); };
+  window.openAccount=function(){
+    if(!modalEl || !content){ alert('Sign-in window could not load. Please refresh the page.'); return; }
+    content.innerHTML =
+      '<h2>Welcome to Shopzone</h2>'+
+      '<p class="muted">Sign in or create your free customer account.</p>'+
+      '<div class="field"><label for="szEmail">Email address</label><input id="szEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>'+
+      '<div class="field"><label for="szPassword">Password</label><input id="szPassword" type="password" autocomplete="current-password" placeholder="At least 6 characters"></div>'+
+      '<div class="field" id="szNameWrap"><label for="szName">Your name (new accounts)</label><input id="szName" autocomplete="name" placeholder="Full name"></div>'+
+      '<div class="actions"><button type="button" class="primary" id="szSignIn">Sign in</button><button type="button" class="secondary" id="szSignUp">Create account</button></div>'+
+      '<p id="szAuthMsg" class="muted" role="status" aria-live="polite"></p>';
+    modalEl.classList.add('show');
+    document.getElementById('szSignIn').addEventListener('click',()=>window.shopzoneAuth('in'));
+    document.getElementById('szSignUp').addEventListener('click',()=>window.shopzoneAuth('up'));
+  };
+  window.shopzoneAuth=async function(mode){
+    const email=document.getElementById('szEmail').value.trim();
+    const password=document.getElementById('szPassword').value;
+    const fullName=(document.getElementById('szName')||{}).value||'';
+    const msg=document.getElementById('szAuthMsg');
+    if(!email || password.length<6){msg.textContent='Enter a valid email and a password of at least 6 characters.';return;}
+    if(!authClient){msg.textContent='Sign-in service is not available right now. Please refresh and try again.';return;}
+    msg.textContent='Please wait…';
+    const result=mode==='up'
+      ? await authClient.auth.signUp({email,password,options:{data:{full_name:fullName.trim()}}})
+      : await authClient.auth.signInWithPassword({email,password});
+    if(result.error){msg.textContent=result.error.message;return;}
+    msg.textContent=mode==='up'?'Account created. Check your email if confirmation is required, then sign in.':'Signed in successfully. Refreshing your account…';
+    if(mode==='in'){setTimeout(()=>location.reload(),800);}
+  };
+  if(modalEl) modalEl.addEventListener('click',e=>{if(e.target===modalEl)window.closeModal();});
+})();
+</script>
+</body></html>
